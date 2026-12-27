@@ -1,0 +1,12 @@
+build/
+*.dll
+*.exe
+*.lib
+*.exp
+*.so
+*.o
+.pytest_cache/
+__pycache__/
+*.pyc
+artifacts/*.nsys-rep
+artifacts/*.sqlite

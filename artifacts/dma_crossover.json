@@ -1,0 +1,54 @@
+{
+  "profiler": {
+    "device": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "bandwidth_64mb_gbps": {
+      "pageable_h2d": 8.312,
+      "cudaHostRegister_h2d": 12.727,
+      "cudaMallocHost_h2d": 12.904,
+      "pinned_d2h": 13.18
+    },
+    "overlap_128mb": {
+      "compute_iters": 256,
+      "serial_pageable_ms": 19.686,
+      "serial_pinned_ms": 13.82,
+      "overlap_2stream_ms": 10.89,
+      "compute_only_ms": 2.639,
+      "h2d_only_ms": 10.424,
+      "checksum": 1024.5
+    },
+    "d2h_bypass": [
+      {
+        "batch": 1,
+        "sync_ms": 0.688,
+        "bypass_ms": 0.536,
+        "speedup": 1.283
+      },
+      {
+        "batch": 4,
+        "sync_ms": 0.789,
+        "bypass_ms": 0.602,
+        "speedup": 1.311
+      },
+      {
+        "batch": 8,
+        "sync_ms": 0.695,
+        "bypass_ms": 0.576,
+        "speedup": 1.206
+      },
+      {
+        "batch": 16,
+        "sync_ms": 0.715,
+        "bypass_ms": 0.726,
+        "speedup": 0.984
+      }
+    ]
+  },
+  "crossover": {
+    "bw_gbps": 12.727,
+    "peak_tflops": 8.9,
+    "crossover_flops_per_byte": 699.3,
+    "crossover_arith_intensity": 699.3,
+    "pcie_theoretical_gbps": 15.75,
+    "achieved_pct_of_roofline": 80.81
+  }
+}
