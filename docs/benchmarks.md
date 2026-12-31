@@ -29,12 +29,23 @@
   - Any tensor/activation reuse with arithmetic intensity `> 699.3 FLOPs/byte` is faster to stream via pinned 2-stream DMA than to recompute.
 
 ### C. Nsight Profiling Artifacts
-- **Nsight Systems (`artifacts/dma_overlap.nsys-rep`, `artifacts/nsys_summary.txt`):** Captured `fma_compute_kernel` (32 launches, `328.6 us` avg), `1543.5 MB` H2D across 47 transfers, and `352.3 MB` D2H across 118 transfers.
+- **Nsight Systems (`artifacts/nsys_summary.txt`; `.nsys-rep` / `.sqlite` are local outputs of `scripts/run_profiles.ps1` and gitignored):** Captured `fma_compute_kernel` (32 launches, `328.6 us` avg), `1543.5 MB` H2D across 47 transfers, and `352.3 MB` D2H across 118 transfers.
 - **Nsight Compute (`ncu`):** Local non-admin run returned `ERR_NVGPUCTRPERM` (GPU Performance Counters require admin/Developer permission in NVIDIA Control Panel on Windows or Linux root/perf permissions).
 
 ---
 
-## 2. Remote Linux / AIKosh (`aikosh-5g` / `aikosh-20g`) Verification Bundle
+## 2. Remote Linux / AIKosh (`aikosh-5g` / `aikosh-20g`)
+
+### A. Measured on `aikosh-5g` (NVIDIA A100-SXM4-40GB MIG 1g.5gb, `-arch=sm_80`)
+Source logs: `artifacts/aikosh_5g/p4_memcheck.log`, `artifacts/aikosh_5g/p4_pytest.log`.
+
+- **H2D / D2H Bandwidth (`64 MB`):** pageable `12.379 GB/s`, `cudaHostRegister` `23.093 GB/s`, `cudaMallocHost` `26.206 GB/s`, pinned D2H `22.684 GB/s`.
+- **2-Stream Overlap (`128 MB`, 256 FMA iters):** serial pageable `98.541 ms`, serial pinned `83.701 ms`, overlap `81.697 ms` (`compute_only = 72.825 ms` dominates `h2d_only = 6.831 ms` on this MIG slice).
+- **D2H Bypass (`L = 28`):** `B=1` `1.036x`, `B=4` `1.079x`, `B=8` `1.320x`, `B=16` `1.191x`.
+- **Sanitizer:** `compute-sanitizer --tool memcheck --leak-check full`: `0 bytes leaked in 0 allocations`, `0 errors`.
+- **Tests:** `4 passed, 1 skipped` (Windows-only IPC guard test skipped). This log predates the three added VMM error-path tests.
+
+### B. Verification Bundle
 
 Copy-pasteable command bundle for Linux A100 MIG (`5 GB` / `20 GB`) with explicit VRAM guards, `compute-sanitizer`, `nsys`, `ncu`, and `POSIX_FILE_DESCRIPTOR` (`SCM_RIGHTS`) builds:
 

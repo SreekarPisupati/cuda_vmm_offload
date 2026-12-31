@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -138,6 +139,44 @@ int map_and_set_access(CUdeviceptr va_ptr, size_t aligned_size, CUmemGenericAllo
     return VMM_OK;
 }
 
+// Unmap and release one owned block's physical backing, keeping its VA reserved.
+int sleep_block_locked(VmmBlock& blk) {
+    CUresult res = cuMemUnmap(blk.va_ptr, blk.aligned_size);
+    if (res != CUDA_SUCCESS) {
+        set_cu_error("cuMemUnmap", res);
+        return VMM_ERR_CUDA;
+    }
+    res = cuMemRelease(blk.handle);
+    if (res != CUDA_SUCCESS) {
+        set_cu_error("cuMemRelease", res);
+        // cuMemRelease failed, so the handle should still be valid: remap to leave the
+        // block in its original active state instead of a half-unmapped one.
+        map_and_set_access(blk.va_ptr, blk.aligned_size, blk.handle);
+        return VMM_ERR_CUDA;
+    }
+    blk.handle = 0;
+    blk.is_sleeping = true;
+    return VMM_OK;
+}
+
+// Allocate fresh physical memory and map it onto an already-reserved sleeping VA range.
+int wake_block_locked(VmmBlock& blk, const CUmemAllocationProp& prop) {
+    CUmemGenericAllocationHandle handle = 0;
+    CUresult res = cuMemCreate(&handle, blk.aligned_size, &prop, 0);
+    if (res != CUDA_SUCCESS) {
+        set_cu_error("cuMemCreate(wake)", res);
+        return VMM_ERR_CUDA;
+    }
+    int rc = map_and_set_access(blk.va_ptr, blk.aligned_size, handle);
+    if (rc != VMM_OK) {
+        cuMemRelease(handle);
+        return rc;
+    }
+    blk.handle = handle;
+    blk.is_sleeping = false;
+    return VMM_OK;
+}
+
 }  // namespace
 
 VMM_EXPORT int vmm_init(int device_id) {
@@ -205,18 +244,31 @@ VMM_EXPORT int vmm_free_raw(void* ptr) {
         return VMM_ERR_NOT_FOUND;
     }
 
-    VmmBlock blk = it->second;
-    g_vmm.blocks.erase(it);
-
+    VmmBlock& blk = it->second;
     if (!blk.is_sleeping) {
-        cuMemUnmap(blk.va_ptr, blk.aligned_size);
-        cuMemRelease(blk.handle);
+        CUresult res = cuMemUnmap(blk.va_ptr, blk.aligned_size);
+        if (res != CUDA_SUCCESS) {
+            set_cu_error("cuMemUnmap(free)", res);
+            return VMM_ERR_CUDA;
+        }
+        res = cuMemRelease(blk.handle);
+        if (res != CUDA_SUCCESS) {
+            set_cu_error("cuMemRelease(free)", res);
+            // Restore the mapping so the registered block stays usable on error.
+            map_and_set_access(blk.va_ptr, blk.aligned_size, blk.handle);
+            return VMM_ERR_CUDA;
+        }
+        blk.handle = 0;
+        blk.is_sleeping = true;  // physical backing released; only VA remains to free.
     }
+
     CUresult res = cuMemAddressFree(blk.va_ptr, blk.aligned_size);
     if (res != CUDA_SUCCESS) {
+        // Keep the sleeping entry registered so a retry can free the VA range.
         set_cu_error("cuMemAddressFree", res);
         return VMM_ERR_CUDA;
     }
+    g_vmm.blocks.erase(it);
     return VMM_OK;
 }
 
@@ -265,22 +317,29 @@ VMM_EXPORT int vmm_sleep_all(void) {
     std::lock_guard<std::mutex> lock(g_vmm.mu);
     if (ensure_init_locked(0) != VMM_OK) return VMM_ERR_INIT;
 
+    CUmemAllocationProp prop = make_alloc_prop(g_vmm.cu_dev);
     auto t0 = std::chrono::steady_clock::now();
+    std::vector<uintptr_t> slept;
+    slept.reserve(g_vmm.blocks.size());
     for (auto& kv : g_vmm.blocks) {
         VmmBlock& blk = kv.second;
-        if (blk.is_sleeping) continue;
-        CUresult res = cuMemUnmap(blk.va_ptr, blk.aligned_size);
-        if (res != CUDA_SUCCESS) {
-            set_cu_error("cuMemUnmap", res);
+        // Imported blocks are owned by the exporting process; do not release their
+        // handles or replace them with fresh local memory on wake.
+        if (blk.is_sleeping || blk.is_imported) continue;
+        if (sleep_block_locked(blk) != VMM_OK) {
+            std::string err = g_vmm.last_err;
+            // Roll back blocks already slept so the caller sees a consistent all-active state.
+            for (auto it = slept.rbegin(); it != slept.rend(); ++it) {
+                auto rb = g_vmm.blocks.find(*it);
+                if (rb == g_vmm.blocks.end()) continue;
+                if (wake_block_locked(rb->second, prop) != VMM_OK) {
+                    err += "; sleep rollback wake failed for block";
+                }
+            }
+            g_vmm.last_err = err;
             return VMM_ERR_CUDA;
         }
-        res = cuMemRelease(blk.handle);
-        if (res != CUDA_SUCCESS) {
-            set_cu_error("cuMemRelease", res);
-            return VMM_ERR_CUDA;
-        }
-        blk.handle = 0;
-        blk.is_sleeping = true;
+        slept.push_back(kv.first);
     }
     auto t1 = std::chrono::steady_clock::now();
     g_vmm.last_sleep_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -293,22 +352,26 @@ VMM_EXPORT int vmm_wake_all(void) {
 
     CUmemAllocationProp prop = make_alloc_prop(g_vmm.cu_dev);
     auto t0 = std::chrono::steady_clock::now();
+    std::vector<uintptr_t> woken;
+    woken.reserve(g_vmm.blocks.size());
     for (auto& kv : g_vmm.blocks) {
         VmmBlock& blk = kv.second;
-        if (!blk.is_sleeping) continue;
-        CUmemGenericAllocationHandle handle = 0;
-        CUresult res = cuMemCreate(&handle, blk.aligned_size, &prop, 0);
-        if (res != CUDA_SUCCESS) {
-            set_cu_error("cuMemCreate(wake)", res);
+        if (!blk.is_sleeping || blk.is_imported) continue;
+        if (wake_block_locked(blk, prop) != VMM_OK) {
+            std::string err = g_vmm.last_err;
+            // Roll back blocks already woken so the caller sees a consistent all-sleeping state.
+            for (auto it = woken.rbegin(); it != woken.rend(); ++it) {
+                auto rb = g_vmm.blocks.find(*it);
+                if (rb == g_vmm.blocks.end()) continue;
+                if (sleep_block_locked(rb->second) != VMM_OK) {
+                    err += "; wake rollback sleep failed for block: ";
+                    err += g_vmm.last_err;
+                }
+            }
+            g_vmm.last_err = err;
             return VMM_ERR_CUDA;
         }
-        int map_rc = map_and_set_access(blk.va_ptr, blk.aligned_size, handle);
-        if (map_rc != VMM_OK) {
-            cuMemRelease(handle);
-            return map_rc;
-        }
-        blk.handle = handle;
-        blk.is_sleeping = false;
+        woken.push_back(kv.first);
     }
     auto t1 = std::chrono::steady_clock::now();
     g_vmm.last_wake_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -327,6 +390,7 @@ VMM_EXPORT int vmm_get_stats(VmmStats* out_stats) {
     for (const auto& kv : g_vmm.blocks) {
         const VmmBlock& blk = kv.second;
         stats.total_va_reserved_bytes += blk.aligned_size;
+        if (blk.is_imported) stats.imported_block_count += 1;
         if (blk.is_sleeping) {
             stats.sleeping_block_count += 1;
         } else {
@@ -340,7 +404,10 @@ VMM_EXPORT int vmm_get_stats(VmmStats* out_stats) {
 }
 
 VMM_EXPORT const char* vmm_last_error(void) {
-    return g_vmm.last_err.c_str();
+    std::lock_guard<std::mutex> lock(g_vmm.mu);
+    thread_local std::string buf;
+    buf = g_vmm.last_err;
+    return buf.c_str();
 }
 
 #ifdef __linux__
@@ -349,6 +416,10 @@ int vmm_internal_lookup_handle(void* ptr, CUmemGenericAllocationHandle* out_hand
     std::lock_guard<std::mutex> lock(g_vmm.mu);
     auto it = g_vmm.blocks.find(reinterpret_cast<uintptr_t>(ptr));
     if (it == g_vmm.blocks.end() || it->second.is_sleeping) return VMM_ERR_NOT_FOUND;
+    if (it->second.is_imported) {
+        g_vmm.last_err = "Cannot re-export an imported VMM block";
+        return VMM_ERR_UNSUPPORTED;
+    }
     *out_handle = it->second.handle;
     return VMM_OK;
 }
@@ -356,6 +427,10 @@ int vmm_internal_lookup_handle(void* ptr, CUmemGenericAllocationHandle* out_hand
 int vmm_internal_register_imported(CUdeviceptr va_ptr, size_t aligned_size, CUmemGenericAllocationHandle handle) {
     std::lock_guard<std::mutex> lock(g_vmm.mu);
     if (ensure_init_locked(0) != VMM_OK) return VMM_ERR_INIT;
+    if (g_vmm.blocks.find(static_cast<uintptr_t>(va_ptr)) != g_vmm.blocks.end()) {
+        g_vmm.last_err = "VA range already registered";
+        return VMM_ERR_CUDA;
+    }
     int rc = map_and_set_access(va_ptr, aligned_size, handle);
     if (rc != VMM_OK) return rc;
     VmmBlock blk;

@@ -22,6 +22,7 @@ def test_vmm_alloc_sleep_wake_preserves_va_and_reclaims_physical():
         s_active = vmm.stats()
         assert s_active.active_block_count == 1
         assert s_active.sleeping_block_count == 0
+        assert s_active.imported_block_count == 0
         assert s_active.total_va_reserved_bytes == expected_aligned
         assert s_active.total_physical_mapped_bytes == expected_aligned
 
@@ -69,3 +70,62 @@ def test_ipc_export_raises_on_windows():
             vmm.ipc_export_fd(ptr)
     finally:
         vmm.free_raw(ptr)
+
+
+def test_multi_block_sleep_wake_and_free_idempotence():
+    vmm = VmmLibrary()
+    vmm.init(0)
+    gran = vmm.granularity()
+    ptrs = [vmm.alloc_raw(gran), vmm.alloc_raw(2 * gran)]
+    try:
+        s = vmm.stats()
+        assert s.active_block_count == 2
+        assert s.total_va_reserved_bytes == 3 * gran
+        assert s.total_physical_mapped_bytes == 3 * gran
+
+        vmm.sleep_all()
+        s = vmm.stats()
+        assert s.sleeping_block_count == 2
+        assert s.total_physical_mapped_bytes == 0
+        assert s.total_va_reserved_bytes == 3 * gran
+
+        vmm.wake_all()
+        s = vmm.stats()
+        assert s.active_block_count == 2
+        assert s.sleeping_block_count == 0
+        assert s.total_physical_mapped_bytes == 3 * gran
+    finally:
+        for p in ptrs:
+            vmm.free_raw(p)
+
+    s = vmm.stats()
+    assert s.active_block_count == 0
+    assert s.total_va_reserved_bytes == 0
+
+
+def test_free_unknown_pointer_raises_and_keeps_stats_consistent():
+    vmm = VmmLibrary()
+    vmm.init(0)
+    with pytest.raises(RuntimeError, match="not found"):
+        vmm.free_raw(0xDEADBEEF)
+    assert vmm.stats().active_block_count == 0
+    # free_raw(NULL) is a no-op in the C ABI; wrapper should not be called with 0,
+    # but double-free of a real pointer must raise cleanly.
+    ptr = vmm.alloc_raw(vmm.granularity())
+    vmm.free_raw(ptr)
+    with pytest.raises(RuntimeError, match="not found"):
+        vmm.free_raw(ptr)
+
+
+def test_sleep_then_free_does_not_double_unmap():
+    vmm = VmmLibrary()
+    vmm.init(0)
+    ptr = vmm.alloc_raw(vmm.granularity())
+    vmm.sleep_all()
+    detail = vmm.stats().last_sleep_ms
+    assert detail >= 0.0
+    vmm.free_raw(ptr)
+    s = vmm.stats()
+    assert s.sleeping_block_count == 0
+    assert s.active_block_count == 0
+    assert s.total_va_reserved_bytes == 0

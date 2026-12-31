@@ -17,6 +17,7 @@ class VmmStatsSnapshot:
     total_physical_mapped_bytes: int
     active_block_count: int
     sleeping_block_count: int
+    imported_block_count: int
     cuda_free_bytes: int
     cuda_total_bytes: int
     last_sleep_ms: float
@@ -30,6 +31,7 @@ class _CVmmStats(ctypes.Structure):
         ("total_physical_mapped_bytes", ctypes.c_size_t),
         ("active_block_count", ctypes.c_size_t),
         ("sleeping_block_count", ctypes.c_size_t),
+        ("imported_block_count", ctypes.c_size_t),
         ("cuda_free_bytes", ctypes.c_size_t),
         ("cuda_total_bytes", ctypes.c_size_t),
         ("last_sleep_ms", ctypes.c_double),
@@ -144,6 +146,7 @@ class VmmLibrary:
             total_physical_mapped_bytes=raw.total_physical_mapped_bytes,
             active_block_count=raw.active_block_count,
             sleeping_block_count=raw.sleeping_block_count,
+            imported_block_count=raw.imported_block_count,
             cuda_free_bytes=raw.cuda_free_bytes,
             cuda_total_bytes=raw.cuda_total_bytes,
             last_sleep_ms=raw.last_sleep_ms,

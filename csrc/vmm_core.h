@@ -25,6 +25,8 @@ struct VmmStats {
     size_t total_physical_mapped_bytes;
     size_t active_block_count;
     size_t sleeping_block_count;
+    size_t imported_block_count;  // subset of active blocks mapped from another process;
+                                  // excluded from vmm_sleep_all / vmm_wake_all and re-export
     size_t cuda_free_bytes;
     size_t cuda_total_bytes;
     double last_sleep_ms;
