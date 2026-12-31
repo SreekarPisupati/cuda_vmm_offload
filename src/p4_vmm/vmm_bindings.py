@@ -103,6 +103,23 @@ class VmmLibrary:
         self._lib.vmm_ipc_export_fd.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
         self._lib.vmm_ipc_export_fd.restype = ctypes.c_int
 
+        self._lib.vmm_ipc_import_fd.argtypes = [
+            ctypes.c_int,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        self._lib.vmm_ipc_import_fd.restype = ctypes.c_int
+
+        self._lib.vmm_ipc_send_fd.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_size_t]
+        self._lib.vmm_ipc_send_fd.restype = ctypes.c_int
+
+        self._lib.vmm_ipc_recv_fd.argtypes = [
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        self._lib.vmm_ipc_recv_fd.restype = ctypes.c_int
+
     def init(self, device_id: int = 0) -> None:
         rc = self._lib.vmm_init(device_id)
         if rc != 0:
@@ -165,6 +182,36 @@ class VmmLibrary:
         if rc != 0:
             raise RuntimeError(f"vmm_ipc_export_fd failed (rc={rc}): {self.last_error()}")
         return int(fd.value)
+
+    def ipc_import_fd(self, fd: int, aligned_size: int) -> int:
+        ptr = ctypes.c_void_p(0)
+        rc = self._lib.vmm_ipc_import_fd(fd, aligned_size, ctypes.byref(ptr))
+        if rc == 5:
+            raise NotImplementedError("POSIX FD VMM IPC is only supported on Linux")
+        if rc != 0:
+            raise RuntimeError(f"vmm_ipc_import_fd failed (rc={rc}): {self.last_error()}")
+        if not ptr.value:
+            raise RuntimeError("vmm_ipc_import_fd returned a null pointer")
+        return int(ptr.value)
+
+    def ipc_send_fd(self, socket_path: str, fd: int, aligned_size: int) -> None:
+        rc = self._lib.vmm_ipc_send_fd(os.fsencode(socket_path), fd, aligned_size)
+        if rc == 5:
+            raise NotImplementedError("POSIX FD VMM IPC is only supported on Linux")
+        if rc != 0:
+            raise RuntimeError(f"vmm_ipc_send_fd failed (rc={rc}): {self.last_error()}")
+
+    def ipc_recv_fd(self, socket_path: str) -> tuple[int, int]:
+        fd = ctypes.c_int(-1)
+        aligned_size = ctypes.c_size_t(0)
+        rc = self._lib.vmm_ipc_recv_fd(
+            os.fsencode(socket_path), ctypes.byref(fd), ctypes.byref(aligned_size)
+        )
+        if rc == 5:
+            raise NotImplementedError("POSIX FD VMM IPC is only supported on Linux")
+        if rc != 0:
+            raise RuntimeError(f"vmm_ipc_recv_fd failed (rc={rc}): {self.last_error()}")
+        return int(fd.value), int(aligned_size.value)
 
 
 def make_pytorch_vmm_mempool(lib_path: Path | None = None):

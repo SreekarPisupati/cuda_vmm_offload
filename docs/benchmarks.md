@@ -28,7 +28,14 @@
   - Formula: `AI_crossover = Peak_FLOPS / BW_bytes_per_s = 8.9e12 / 12.727e9 = 699.3 FLOPs/byte`
   - Any tensor/activation reuse with arithmetic intensity `> 699.3 FLOPs/byte` is faster to stream via pinned 2-stream DMA than to recompute.
 
-### C. Nsight Profiling Artifacts
+### C. Cross-Process POSIX FD IPC Round Trip (WSL2 Ubuntu 24.04, same RTX 4050, `-arch=sm_89`)
+Source logs: `artifacts/ipc_roundtrip_wsl.log`, `artifacts/ipc_roundtrip_wsl.json`.
+
+- **Path:** parent `vmm_alloc_raw(8 MB)` -> pattern written via `cuMemcpyHtoD_v2` -> `vmm_ipc_export_fd` -> `SCM_RIGHTS` over a Unix socket -> child `vmm_ipc_import_fd` -> all 8,388,608 bytes verified via `cuMemcpyDtoH_v2`.
+- **Imported-block guards:** child `vmm_sleep_all()` skipped the imported block (`sleeping = 0`, `imported = 1`, data unchanged); `vmm_wake_all()` left it intact; re-export returned `Cannot re-export an imported VMM block`; `vmm_free_raw` returned both processes to `active = 0`, `imported = 0`, `VA = 0`.
+- **Tests:** `PYTHONPATH=src python3 -m pytest tests/test_ipc_linux.py tests/test_vmm_core.py -q` -> `5 passed, 1 skipped` (Windows-only guard skipped on Linux).
+
+### D. Nsight Profiling Artifacts
 - **Nsight Systems (`artifacts/nsys_summary.txt`; `.nsys-rep` / `.sqlite` are local outputs of `scripts/run_profiles.ps1` and gitignored):** Captured `fma_compute_kernel` (32 launches, `328.6 us` avg), `1543.5 MB` H2D across 47 transfers, and `352.3 MB` D2H across 118 transfers.
 - **Nsight Compute (`ncu`):** Local non-admin run returned `ERR_NVGPUCTRPERM` (GPU Performance Counters require admin/Developer permission in NVIDIA Control Panel on Windows or Linux root/perf permissions).
 

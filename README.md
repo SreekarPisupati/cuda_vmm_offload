@@ -24,6 +24,9 @@ Raw logs, JSON, and figures are in `artifacts/`; the full write-up is in `docs/b
   - `vmm_last_error` copies the error string under the lock into a thread-local buffer.
 - `csrc/vmm_ipc_linux.cpp` - Linux POSIX FD export/import and `SCM_RIGHTS` socket helpers;
   the Windows build returns `VMM_ERR_UNSUPPORTED_OS` for these entry points.
+- `scripts/ipc_roundtrip.py` and `tests/test_ipc_linux.py` - two-process Linux test: parent
+  exports a VMM block FD over a Unix socket, child imports it with `SCM_RIGHTS`, verifies the
+  data, and checks the imported-block sleep/wake and re-export guards.
 - `csrc/dma_profiler.cu` - pageable vs. `cudaHostRegister` vs. `cudaMallocHost` transfers,
   double-buffered 2-stream overlap, and a per-layer router D2H sync bypass benchmark.
 - `src/p4_vmm/` - ctypes bindings, 20-cycle ghost-memory leak auditor, PCIe crossover model.
@@ -84,6 +87,13 @@ below that is cheaper to recompute or keep resident than to stream over PCIe.
 `compute-sanitizer` reported `0 leaks`, `0 errors`. On that slice, pageable H2D was already
 `12.379 GB/s`, so the pinned gap is much smaller than on the laptop.
 
+**Cross-process POSIX FD IPC (WSL2 Ubuntu 24.04, RTX 4050, driver 621.47):** an 8 MB VMM
+block was exported as a shareable FD and passed over a Unix socket to a second process, which
+imported it at `0xa00000000`, verified the full payload via `cuMemcpyDtoH`, saw `sleep_all`
+skip the imported block without changing its bytes, got `Cannot re-export` on a re-export
+attempt, and freed it back to zero active/imported blocks. Log:
+`artifacts/ipc_roundtrip_wsl.log`.
+
 ## What I take from this
 
 - VA-preserving sleep/wake works and is cheap on this GPU: ~1.8 ms sleep, ~0.34 ms wake for a
@@ -97,9 +107,10 @@ below that is cheaper to recompute or keep resident than to stream over PCIe.
 
 ## Caveats
 
-- All measurements are single-process on one GPU. The Linux POSIX-FD export/import path in
-  `vmm_ipc_linux.cpp` compiles on Linux, but I have not run an end-to-end two-process
-  export/import test on AIKosh yet.
+- The sleep/wake, DMA, and leak-audit measurements are single-process on one GPU. The Linux
+  POSIX-FD export/import path in `vmm_ipc_linux.cpp` has now been tested end-to-end across two
+  processes on WSL2 Ubuntu 24.04 (`scripts/ipc_roundtrip.py`,
+  `artifacts/ipc_roundtrip_wsl.log`); it has not yet been rerun on the AIKosh A100 MIG tier.
 - The D2H bypass timings come from the synthetic per-layer loop in `dma_profiler.cu`, not from
   a live vLLM/SGLang router.
 - Local `ncu` fails with `ERR_NVGPUCTRPERM` (no GPU performance counter permission on this
@@ -119,5 +130,6 @@ pytest -q                   # 8 tests on Windows (needs torch + pytest)
 ```bash
 # Linux / A100 MIG tier
 make ARCH=-arch=sm_80 && PYTHONPATH=src pytest -q
+make ipc-test
 compute-sanitizer --tool memcheck --leak-check full ./build/dma_profiler 64
 ```

@@ -1,0 +1,13 @@
+# WSL2 Linux IPC round-trip evidence (captured 2026-12-31T20:18:20Z)
+distro: Ubuntu 24.04.2 LTS
+kernel: 6.6.87.2-microsoft-standard-WSL2
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU, 6141 MiB, 621.47
+nvcc: Build cuda_12.0.r12.0/compiler.32267302_0
+
+$ make ARCH=-arch=sm_89 build/libvmm_core.so
+$ python3 scripts/ipc_roundtrip.py
+{"child": {"aligned_size": 8388608, "data_after_sleep_verified": true, "data_verified": true, "free_stats": {"active": 0, "imported": 0, "sleeping": 0}, "imported_stats": {"active": 1, "imported": 1, "sleeping": 0}, "imported_va": "0xa00000000", "ok": true, "reexport_blocked": true, "sleep_skips_imported": true, "wake_stats": {"active": 1, "imported": 1, "sleeping": 0}}, "granularity_bytes": 2097152, "ok": true, "parent_free_stats": {"active": 0, "imported": 0, "sleeping": 0}, "parent_va": "0xa00000000", "roundtrip_bytes": 8388608}
+
+$ PYTHONPATH=src python3 -m pytest tests/test_ipc_linux.py tests/test_vmm_core.py -q
+..s...                                                                   [100%]
+5 passed, 1 skipped in 1.61s
