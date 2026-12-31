@@ -1,0 +1,27 @@
+========= COMPUTE-SANITIZER
+{
+  "device": "NVIDIA A100-SXM4-40GB MIG 1g.5gb",
+  "bandwidth_64mb_gbps": {
+    "pageable_h2d": 12.379,
+    "cudaHostRegister_h2d": 23.093,
+    "cudaMallocHost_h2d": 26.206,
+    "pinned_d2h": 22.684
+  },
+  "overlap_128mb": {
+    "compute_iters": 256,
+    "serial_pageable_ms": 98.541,
+    "serial_pinned_ms": 83.701,
+    "overlap_2stream_ms": 81.697,
+    "compute_only_ms": 72.825,
+    "h2d_only_ms": 6.831,
+    "checksum": 1024.500
+  },
+  "d2h_bypass": [
+    {"batch": 1, "sync_ms": 4.312, "bypass_ms": 4.163, "speedup": 1.036},
+    {"batch": 4, "sync_ms": 4.341, "bypass_ms": 4.023, "speedup": 1.079},
+    {"batch": 8, "sync_ms": 5.900, "bypass_ms": 4.470, "speedup": 1.320},
+    {"batch": 16, "sync_ms": 7.879, "bypass_ms": 6.616, "speedup": 1.191}
+  ]
+}
+========= LEAK SUMMARY: 0 bytes leaked in 0 allocations
+========= ERROR SUMMARY: 0 errors
