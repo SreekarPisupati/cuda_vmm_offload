@@ -113,8 +113,9 @@ attempt, and freed it back to zero active/imported blocks. Log:
   `artifacts/ipc_roundtrip_wsl.log`); it has not yet been rerun on the AIKosh A100 MIG tier.
 - The D2H bypass timings come from the synthetic per-layer loop in `dma_profiler.cu`, not from
   a live vLLM/SGLang router.
-- Local `ncu` fails with `ERR_NVGPUCTRPERM` (no GPU performance counter permission on this
-  Windows box), so there is no ncu roofline in `artifacts/`. The `nsys` summary and
+- Local `ncu` fails with `ERR_NVGPUCTRPERM` on both the Windows host and WSL2 Ubuntu
+  (`ncu` 2022.4.1) because GPU performance counters need host admin/Developer permission, so
+  there is no ncu roofline in `artifacts/`. The `nsys` summary and
   compute-sanitizer logs are checked in.
 - The AIKosh `p4_pytest.log` predates the three added VMM error-path tests and reads `4 passed,
   1 skipped` (the Windows-only IPC guard test is skipped on Linux).

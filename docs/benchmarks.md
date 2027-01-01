@@ -37,7 +37,7 @@ Source logs: `artifacts/ipc_roundtrip_wsl.log`, `artifacts/ipc_roundtrip_wsl.jso
 
 ### D. Nsight Profiling Artifacts
 - **Nsight Systems (`artifacts/nsys_summary.txt`; `.nsys-rep` / `.sqlite` are local outputs of `scripts/run_profiles.ps1` and gitignored):** Captured `fma_compute_kernel` (32 launches, `328.6 us` avg), `1543.5 MB` H2D across 47 transfers, and `352.3 MB` D2H across 118 transfers.
-- **Nsight Compute (`ncu`):** Local non-admin run returned `ERR_NVGPUCTRPERM` (GPU Performance Counters require admin/Developer permission in NVIDIA Control Panel on Windows or Linux root/perf permissions).
+- **Nsight Compute (`ncu`):** Local non-admin runs returned `ERR_NVGPUCTRPERM` on both Windows (Nsight Compute 2025.2.1) and WSL2 Ubuntu (`ncu` 2022.4.1): GPU Performance Counters require host admin/Developer permission in NVIDIA Control Panel on Windows or Linux root/perf permissions. Re-tried 2027-01-01; no counters collected.
 
 ---
 
